@@ -1,4 +1,4 @@
-# moonligth-mod
+# moonlight-mod
 
 Versión modificada de [Moonlight para Android](https://github.com/moonlight-stream/moonlight-android). Sirve para que Moonlight reconozca, en un **Chromecast con Google TV**, el receptor USB de 2.4 GHz del mando **"Blitz won 2"** (ID USB `413d:2104`). Así se puede jugar por streaming desde el PC (Sunshine) con ese mando, sin depender de VirtualHere.
 

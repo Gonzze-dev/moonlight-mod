@@ -1,4 +1,4 @@
-# Plan de trabajo: moonligth-mod
+# Plan de trabajo: moonlight-mod
 
 Objetivo: compilar Moonlight Android (tag `v12.2`) con el receptor `413d:2104` añadido al driver USB de Xbox 360, instalarlo en el Chromecast con Google TV y confirmar que el mando funciona en una transmisión con Sunshine, **sin VirtualHere**.
 
@@ -40,7 +40,7 @@ Comprobados el 2026-12-02. Vuelve a verificarlos si pasó tiempo.
    - Motivo: el repo queda chico y se ve claro qué cambiamos, y actualizar upstream es solo cambiar el tag.
    - Alternativa descartada por ahora: hacer un fork en GitHub de `moonlight-android` con una rama propia. Sería más cómodo si algún día se hace un PR upstream.
 2. **Primero debug, después release.** Debug no requiere firma y sirve para validar. Release (con minify) es la versión para el uso diario y se firma con una clave propia.
-3. **Ruta de trabajo sin espacios.** El repo vive en `%USERPROFILE%\dev\moonligth-mod`, porque `ndk-build` en Windows falla con espacios en la ruta.
+3. **Ruta de trabajo sin espacios.** El repo vive en `%USERPROFILE%\dev\moonlight-mod`, porque `ndk-build` en Windows falla con espacios en la ruta.
 4. **Plataforma de compilación: Windows**, en el mismo PC que corre Sunshine. Ahí ya están el SDK de Android y ADB.
 
 ---
@@ -70,7 +70,7 @@ Descarga aproximada: JDK unos 190 MB y NDK alrededor de 1 GB.
 ## 3. Estructura del repo y obtención de upstream
 
 ```
-moonligth-mod/
+moonlight-mod/
 ├── README.md               motivo del proyecto
 ├── PLAN.md                 este archivo
 ├── LOCAL.md                datos de este equipo (en .gitignore)
