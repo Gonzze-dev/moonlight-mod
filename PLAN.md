@@ -52,16 +52,17 @@ Estado actual del PC:
 - **No instalado:** JDK, NDK, CMake. `java` no está en el PATH.
 
 Pasos:
-- [ ] **JDK 17**: descargar Temurin 17 en ZIP desde adoptium.net y descomprimirlo en `%USERPROFILE%\tools\jdk-17`. No hace falta instalarlo en el sistema: los scripts fijan `JAVA_HOME` solo para la compilación.
-- [ ] Ubicar `sdkmanager.bat` dentro de `%LOCALAPPDATA%\Android\Sdk\cmdline-tools\` (normalmente en `latest\bin\`).
-- [ ] Instalar los paquetes del SDK:
+- [x] **JDK 17**: descargar Temurin 17 en ZIP desde adoptium.net y descomprimirlo en `%USERPROFILE%\tools\jdk-17`. No hace falta instalarlo en el sistema: los scripts fijan `JAVA_HOME` solo para la compilación. Instalado: Temurin `17.0.21.1+2`.
+- [x] Ubicar `sdkmanager.bat` dentro de `%LOCALAPPDATA%\Android\Sdk\cmdline-tools\` (normalmente en `latest\bin\`).
+- [x] Instalar los paquetes del SDK:
   ```powershell
   $env:JAVA_HOME = "$env:USERPROFILE\tools\jdk-17"
   & "$env:LOCALAPPDATA\Android\Sdk\cmdline-tools\latest\bin\sdkmanager.bat" --licenses
   & "$env:LOCALAPPDATA\Android\Sdk\cmdline-tools\latest\bin\sdkmanager.bat" "ndk;29.0.14206865" "platforms;android-37"
   ```
   Comprueba si `platforms;android-37.0`, que ya está instalado, cumple con `compileSdk 37`. Si Gradle pide otra cosa, instala lo que indique.
-- [ ] Crear `scripts/setup-toolchain.ps1`, que haga todo lo anterior de forma idempotente y verifique versiones.
+  **Comprobado:** `android-37.0` alcanza; solo hubo que instalar el NDK.
+- [x] Crear `scripts/setup-toolchain.ps1`, que haga todo lo anterior de forma idempotente y verifique versiones.
 
 Descarga aproximada: JDK unos 190 MB y NDK alrededor de 1 GB.
 
@@ -75,30 +76,35 @@ moonlight-mod/
 ├── PLAN.md                 este archivo
 ├── LOCAL.md                datos de este equipo (en .gitignore)
 ├── .gitignore
+├── .gitattributes          los .patch se guardan siempre con fin de línea LF
 ├── upstream/               submódulo: moonlight-android @ v12.2
 ├── patches/
-│   └── 0001-xbox360-add-vendor-413d.patch
+│   ├── 0001-xbox360-add-vendor-413d.patch
+│   └── diagnostics/        parches temporales; build.ps1 no los aplica salvo con -ExtraPatches
+│       └── raw-usb-reports.patch   vuelca a logcat los descriptores y los informes USB en crudo
 ├── scripts/
 │   ├── setup-toolchain.ps1
-│   ├── build.ps1
-│   └── install.ps1
+│   ├── build.ps1           -Release para la firmada; -ExtraPatches para parches de diagnóstico
+│   ├── install.ps1         busca el Chromecast por su nombre interno (sabrina)
+│   ├── new-keystore.ps1    crea la clave de firma y guarda la contraseña cifrada (sección 9)
+│   └── xinput-monitor.ps1  estado en vivo de los mandos XInput del PC, con Guide (sección 8)
 └── out/                    APKs generados (en .gitignore)
 ```
 
-- [ ] Añadir el submódulo y fijarlo en el tag:
+- [x] Añadir el submódulo y fijarlo en el tag:
   ```powershell
   git submodule add https://github.com/moonlight-stream/moonlight-android.git upstream
   git -C upstream checkout v12.2
   git -C upstream submodule update --init --recursive
   git add .gitmodules upstream
   ```
-- [ ] Crear `upstream/local.properties` con `sdk.dir=` apuntando al SDK. Escapa las barras invertidas: `C\:\\Users\\...`. Ya está ignorado por el `.gitignore` de upstream; confírmalo.
+- [x] Crear `upstream/local.properties` con `sdk.dir=` apuntando al SDK. Escapa las barras invertidas: `C\:\\Users\\...`. Ya está ignorado por el `.gitignore` de upstream; confírmalo. **Confirmado**, y `build.ps1` lo crea si falta.
 
 ---
 
 ## 4. El cambio
 
-- [ ] Crear `patches/0001-xbox360-add-vendor-413d.patch` con:
+- [x] Crear `patches/0001-xbox360-add-vendor-413d.patch` con:
   ```diff
   --- a/app/src/main/java/com/limelight/binding/input/driver/Xbox360Controller.java
   +++ b/app/src/main/java/com/limelight/binding/input/driver/Xbox360Controller.java
@@ -109,63 +115,70 @@ moonlight-mod/
        };
   ```
   Genéralo con `git -C upstream diff` después de editar el archivo, para que el contexto sea exacto.
-- [ ] Opcional: cambiar la etiqueta visible de la app a "Moonlight Mod" mediante `resValue` en un segundo parche, para distinguirla del oficial en la TV.
+- [ ] Opcional: cambiar la etiqueta visible de la app a "Moonlight Mod" mediante `resValue` en un segundo parche, para distinguirla del oficial en la TV. **Sin hacer.** Conviene: la release y el oficial se llaman los dos "Moonlight" y ya se confundieron una vez.
 
 ---
 
 ## 5. Compilar
 
-- [ ] `scripts/build.ps1`, con un parámetro `-Release` opcional:
+- [x] `scripts/build.ps1`, con un parámetro `-Release` opcional:
   1. Fijar `JAVA_HOME` y `ANDROID_HOME` para el proceso.
   2. `git -C upstream submodule update --init --recursive`
   3. `git -C upstream apply --check ..\patches\*.patch`, y si pasa, `git -C upstream apply ...`
   4. Debug: `.\gradlew.bat assembleNonRootDebug`. Release: ver la sección 9.
-  5. Copiar el APK a `out\`. Ruta esperada para debug: `upstream\app\build\outputs\apk\nonRoot\debug\app-nonRoot-debug.apk`. **Confírmala tras la primera compilación.**
+  5. Copiar el APK a `out\`. Ruta esperada para debug: `upstream\app\build\outputs\apk\nonRoot\debug\app-nonRoot-debug.apk`. **Confirmada.** Se copia como `out\moonlight-mod-v12.2-debug.apk` (o `-release.apk`).
   6. Revertir los parches (`git -C upstream checkout -- .`) para dejar el submódulo limpio, incluso si la compilación falla (`try/finally`).
-- [ ] La primera compilación puede tardar entre 10 y 20 minutos (descarga de dependencias de Gradle y compilación nativa).
+- [x] La primera compilación puede tardar entre 10 y 20 minutos (descarga de dependencias de Gradle y compilación nativa). En este PC tardó 1 min 27 s.
 
 ---
 
 ## 6. Instalar en el Chromecast
 
-- [ ] Conectar ADB: ver `LOCAL.md` o la [sección 10](#10-datos-del-entorno-y-cómo-redescubrirlos). El **puerto cambia** cada vez que se reinicia el Chromecast o se reactiva la depuración inalámbrica.
-- [ ] Puede haber **otro dispositivo ADB conectado** (un teléfono vinculado antes). Usa siempre `adb -s <IP:puerto>`.
-- [ ] `scripts/install.ps1`: `adb -s <dispositivo> install -r out\<apk>`
-- [ ] Comprobar: `adb -s <dispositivo> shell pm list packages | findstr limelight` debe mostrar `com.limelight` (oficial) y `com.limelight.debug` (el mod).
+- [x] Conectar ADB: ver `LOCAL.md` o la [sección 10](#10-datos-del-entorno-y-cómo-redescubrirlos). El **puerto cambia** cada vez que se reinicia el Chromecast o se reactiva la depuración inalámbrica.
+- [x] Puede haber **otro dispositivo ADB conectado** (un teléfono vinculado antes). Usa siempre `adb -s <IP:puerto>`. `install.ps1` elige solo el dispositivo `sabrina`.
+- [x] `scripts/install.ps1`: `adb -s <dispositivo> install -r out\<apk>`. Con `-Release` instala la release.
+- [x] Comprobar: `adb -s <dispositivo> shell pm list packages | findstr limelight` debe mostrar `com.limelight` (oficial) y `com.limelight.debug` (el mod).
+- **Ojo:** si el Chromecast entra en reposo (por ejemplo, al enviarle `KEYCODE_POWER` por ADB), se pierde la conexión ADB y hay que vincularlo otra vez.
 
 ---
 
 ## 7. Configurar y evitar conflictos
 
-- [ ] **Liberar el receptor de VirtualHere** antes de probar. Si no, VirtualHere y Moonlight se lo disputan:
+- [x] **Liberar el receptor de VirtualHere** antes de probar. Si no, VirtualHere y Moonlight se lo disputan:
   - En el PC: cerrar el cliente con `"%USERPROFILE%\VirtualHere\vhui64.exe" -t "EXIT"`. Ojo: está configurado para abrirse al iniciar sesión, con un acceso directo en la carpeta de Inicio, y tiene la reconexión automática activada para el receptor.
   - En el Chromecast: `adb -s <dispositivo> shell am force-stop com.virtualhere.androidserver`
-- [ ] Abrir **Moonlight (Debug)** en la TV, agregar o detectar el PC y **vincularlo**. El PIN se introduce en la interfaz web de Sunshine (`https://localhost:47990`, sección PIN).
-- [ ] En los ajustes del mod:
+- [x] Abrir **Moonlight (Debug)** en la TV, agregar o detectar el PC y **vincularlo**. El PIN se introduce en la interfaz web de Sunshine (`https://localhost:47990`, sección PIN).
+- [x] En los ajustes del mod:
   - "Xbox 360/One USB gamepad driver": **activado**.
   - "Override native Xbox gamepad support": **activado**. Imprescindible; ver la sección 0.
-  - Los nombres pueden aparecer traducidos al español.
-- [ ] Con el receptor conectado, Android mostrará un **aviso de permiso USB** para Moonlight: aceptarlo, marcando "usar de forma predeterminada" si aparece.
+  - Los nombres pueden aparecer traducidos al español. En español, la segunda opción se llama "Sobrescribir el soporte nativo del control de Xbox".
+- [x] Con el receptor conectado, Android mostrará un **aviso de permiso USB** para Moonlight: aceptarlo, marcando "usar de forma predeterminada" si aparece.
+  - **Comprobado:** el aviso sale **al empezar la transmisión**, no al abrir la app, porque el driver USB de Moonlight solo funciona durante el streaming.
+  - El aviso de Google TV **no tiene** la opción "usar de forma predeterminada". Hay que aceptarlo cada vez que se reconecta el receptor o se reinicia el Chromecast.
+  - Se decidió no evitarlo con un parche `device_filter` para no tocar más código de upstream.
 
 ---
 
 ## 8. Verificación
 
 Diagnóstico en el Chromecast:
-- [ ] `adb -s <dispositivo> logcat | findstr /i "usbdriver xbox controller"` mientras se abre Moonlight y se conecta el receptor. Se espera que el driver tome el dispositivo `413d:2104`.
-- [ ] `adb -s <dispositivo> shell dumpsys input`: durante el streaming, la interfaz de gamepad no aparecerá como dispositivo de Android (eso es normal; la lee Moonlight directamente).
-- [ ] Nota: `dumpsys usb` lanza una excepción en este Chromecast (`IllegalArgumentException` al analizar los descriptores). No es un problema nuestro; no depender de ese comando.
+- [x] `adb -s <dispositivo> logcat | findstr /i "usbdriver xbox controller"` mientras se abre Moonlight y se conecta el receptor. Se espera que el driver tome el dispositivo `413d:2104`. Tras aceptar el permiso, el log muestra `Assigned as controller 0`.
+- [x] `adb -s <dispositivo> shell dumpsys input`: durante el streaming, la interfaz de gamepad no aparecerá como dispositivo de Android (eso es normal; la lee Moonlight directamente).
+- [x] Nota: `dumpsys usb` lanza una excepción en este Chromecast (`IllegalArgumentException` al analizar los descriptores). No es un problema nuestro; no depender de ese comando.
 
 En el PC, durante una transmisión:
-- [ ] Sunshine debe crear un mando Xbox 360 virtual (ViGEm). Comprobarlo con `Get-PnpDevice -PresentOnly | Where-Object FriendlyName -match 'Xbox'`, con `joy.cpl` o leyendo XInput.
+- [x] Sunshine debe crear un mando Xbox 360 virtual (ViGEm). Comprobarlo con `Get-PnpDevice -PresentOnly | Where-Object FriendlyName -match 'Xbox'`, con `joy.cpl` o leyendo XInput.
   - Para ver el estado en vivo, un script PowerShell con `XInputGetState` (`xinput1_4.dll`) que recorra los slots 0 a 3 y muestre los cambios. Para mapear los nombres de los botones, usa **un array de pares (máscara, nombre)**: con un `[ordered]` hashtable de claves enteras, PowerShell interpreta `$h[0x1000]` como índice posicional.
-- [ ] Lista funcional:
-  - [ ] Sticks (4 direcciones cada uno), L3 y R3.
-  - [ ] Cruceta.
-  - [ ] A, B, X, Y.
-  - [ ] LB, RB, LT y RT (analógicos).
-  - [ ] Start, Back y Guide/HOME.
+  - **Hecho:** `scripts/xinput-monitor.ps1`. Usa `XInputGetStateEx` (ordinal 100), que a diferencia de `XInputGetState` también informa Guide.
+- [x] Lista funcional (probada con la debug y con la release):
+  - [x] Sticks (4 direcciones cada uno), L3 y R3.
+  - [x] Cruceta.
+  - [x] A, B, X, Y.
+  - [x] LB, RB, LT y RT (analógicos). **LT y RT son digitales en este mando** (solo 0 o 255); es así por hardware, no es un fallo del mod.
+  - [x] Start, Back y Guide/HOME.
   - [ ] Que el mando se recupere tras entrar en reposo y al desconectar y reconectar el receptor durante una transmisión.
+    - **Reposo:** sin probar.
+    - **Reconexión:** si el receptor se desconecta y vuelve a conectarse durante la transmisión, el mando no vuelve solo. Hay que salir de la transmisión, reanudarla y aceptar otra vez el aviso de permiso. Si se acepta un aviso viejo, el log muestra `IllegalArgumentException` con una ruta `/dev/bus/usb/...` que ya no existe.
   - [ ] Latencia comparada con VirtualHere (subjetiva).
 - [ ] **Dos receptores a la vez**, si hay un segundo mando igual: ambos deben aparecer como mandos distintos en el PC (Jugador 1 y 2).
 
@@ -173,11 +186,16 @@ En el PC, durante una transmisión:
 
 ## 9. Versión release firmada (uso diario)
 
-- [ ] Crear una clave propia **fuera del repo**:
+- [x] Crear una clave propia **fuera del repo**:
   ```powershell
   & "$env:USERPROFILE\tools\jdk-17\bin\keytool.exe" -genkeypair -v -keystore "$env:USERPROFILE\.keystores\moonlight-mod.jks" -alias moonlight-mod -keyalg RSA -keysize 4096 -validity 36500
   ```
-- [ ] Compilar con las propiedades de firma inyectadas, sin modificar `build.gradle`. Las contraseñas se toman de variables de entorno y nunca se escriben en el repo:
+  **Hecho con `scripts/new-keystore.ps1`:**
+  - Genera una contraseña aleatoria y la guarda cifrada con DPAPI en `%USERPROFILE%\.keystores\moonlight-mod.jks.pass.dpapi`. Solo la puede descifrar este usuario de Windows en este PC.
+  - Crea la clave PKCS12 (`CN=moonlight-mod`), con la misma contraseña para el almacén y para la clave.
+  - La contraseña no pasa por la línea de comandos.
+  - Huella SHA-256 del certificado: `a4c5576921212878f0d89a1d33afc366dba7af7e2a0d3c495ff5afa1059b0db8`.
+- [x] Compilar con las propiedades de firma inyectadas, sin modificar `build.gradle`. Las contraseñas se toman de variables de entorno y nunca se escriben en el repo:
   ```powershell
   .\gradlew.bat assembleNonRootRelease `
     "-Pandroid.injected.signing.store.file=$env:USERPROFILE\.keystores\moonlight-mod.jks" `
@@ -185,9 +203,18 @@ En el PC, durante una transmisión:
     "-Pandroid.injected.signing.key.alias=moonlight-mod" `
     "-Pandroid.injected.signing.key.password=$env:MLMOD_KEY_PASS"
   ```
-- [ ] Instalar (`com.limelight.unofficial`), vincular de nuevo con Sunshine y repetir la verificación de la sección 8.
-- [ ] Cuando funcione: desinstalar la build debug y, **si el usuario lo decide**, quitar VirtualHere. Eso implica borrar el acceso directo de Inicio y desinstalar el servidor del Chromecast.
+  **Hecho con `.\scripts\build.ps1 -Release`:**
+  - Pasa las mismas propiedades como variables `ORG_GRADLE_PROJECT_android.injected.signing.*`, que equivalen a `-P` pero no dejan las contraseñas en la línea de comandos. Las borra al terminar.
+  - Toma las contraseñas de `MLMOD_STORE_PASS` y `MLMOD_KEY_PASS`; si no existen, del archivo `.pass.dpapi`.
+  - Verifica la firma con `apksigner`.
+- [x] Instalar (`com.limelight.unofficial`), vincular de nuevo con Sunshine y repetir la verificación de la sección 8.
+- [x] Cuando funcione: desinstalar la build debug y, **si el usuario lo decide**, quitar VirtualHere. Eso implica borrar el acceso directo de Inicio y desinstalar el servidor del Chromecast.
+  - Build debug desinstalada.
+  - **Decisión del usuario sobre VirtualHere:** solo se desactivó el arranque automático. El acceso directo se movió de la carpeta de Inicio a `%USERPROFILE%\VirtualHere\startup-backup\`; no se borró nada.
+  - Siguen instalados el cliente del PC y el servidor del Chromecast.
 - [ ] **Guardar la clave y su contraseña en un lugar seguro.** Sin ellas no se puede actualizar la app sin desinstalarla.
+  - Ver la contraseña: `.\scripts\new-keystore.ps1 -ShowPassword`.
+  - Copiar la contraseña y el `.jks` a un gestor de contraseñas o a un respaldo. El archivo `.pass.dpapi` no sirve en otro PC ni con otro usuario.
 
 ---
 
@@ -209,9 +236,10 @@ En el PC, durante una transmisión:
 
 | Riesgo | Cómo detectarlo | Qué hacer |
 |---|---|---|
-| El receptor no responde a la secuencia de inicio de Moonlight (paquete de LED) o envía informes que no son estándar | `logcat` muestra el dispositivo tomado, pero el PC no recibe nada o recibe valores raros | Añadir logging temporal en `Xbox360Controller` para volcar los informes en crudo y ajustar la lectura. Referencia: con VirtualHere, Windows lee el receptor con el driver estándar `xusb22`, así que el formato debería ser el normal de 20 bytes |
-| Moonlight no toma el receptor | No aparece nada en `logcat` | Revisar que "Override native Xbox gamepad support" esté activado, que VirtualHere no lo tenga tomado y que se haya aceptado el permiso USB |
-| El aviso de permiso USB aparece cada vez | Al conectar el receptor | Marcar "usar de forma predeterminada" en el aviso |
+| El receptor no responde a la secuencia de inicio de Moonlight (paquete de LED) o envía informes que no son estándar | `logcat` muestra el dispositivo tomado, pero el PC no recibe nada o recibe valores raros | Añadir logging temporal en `Xbox360Controller` para volcar los informes en crudo y ajustar la lectura. Referencia: con VirtualHere, Windows lee el receptor con el driver estándar `xusb22`, así que el formato debería ser el normal de 20 bytes. **Ya existe:** `build.ps1 -ExtraPatches patches\diagnostics\raw-usb-reports.patch`. Los informes resultaron ser los estándar |
+| Moonlight no toma el receptor | No aparece nada en `logcat` | Revisar que "Override native Xbox gamepad support" esté activado, que VirtualHere no lo tenga tomado y que se haya aceptado el permiso USB. Recuerda que el driver solo actúa **durante una transmisión** |
+| El aviso de permiso USB aparece cada vez | Al conectar el receptor | El aviso de Google TV no tiene "usar de forma predeterminada": hay que aceptarlo cada vez. La única forma de evitarlo sería un parche `device_filter` en upstream; por ahora se descartó |
+| Aparece un mando "fantasma" en el PC (dos "Xbox 360 Controller for Windows") | `Get-PnpDevice` o `xinput-monitor.ps1` muestran un slot que no responde | Sunshine conserva los mandos virtuales mientras la app sigue abierta, y un cliente distinto (por ejemplo, el oficial frente al mod) recibe uno nuevo. En Moonlight, menú de la app > "Cerrar sesión" (o "Cerrar juego actual") para liberar todos |
 | La build debug va lenta | Tirones en la transmisión | Usar la release (sección 9) |
 | Una nueva versión de upstream cambia el archivo | `git apply --check` falla | Regenerar el parche sobre el tag nuevo |
 
@@ -243,3 +271,23 @@ En el PC, durante una transmisión:
   - Verificados: sticks, cruceta, A/B/X/Y, LT/RT y Start.
   - **Fallo:** como servicio de Windows no funciona sin licencia; se revirtió a un acceso directo minimizado en la carpeta de Inicio.
   - **Límite:** la versión gratuita comparte 1 dispositivo.
+- 2026-12-02. **El mod funciona sin VirtualHere** (secciones 2 a 9):
+  - Entorno: Temurin 17.0.21.1+2 y NDK 29.0.14206865. `platforms;android-37.0` alcanza para `compileSdk 37`. La primera compilación debug tardó 1 min 27 s.
+  - Con el parche `0001` y "Override native Xbox gamepad support" activado, el driver toma el receptor al empezar la transmisión (`Assigned as controller 0`). En el PC aparece un "Xbox 360 Controller for Windows" que responde.
+  - Verificados, con la debug y con la release, los 15 botones (incluidos L3, R3 y Guide) y los dos sticks.
+  - El diagnóstico `patches/diagnostics/raw-usb-reports.patch` confirmó lo siguiente:
+    - La interfaz 0 envía el informe estándar de 20 bytes.
+    - Byte 2: cruceta, Start `0x10`, Back `0x20`, L3 `0x40`, R3 `0x80`.
+    - Byte 3: LB `0x01`, RB `0x02`, Guide `0x04`, A `0x10`, B `0x20`, X `0x40`, Y `0x80`.
+    - LT y RT solo valen 0 o 255.
+    - La interfaz 1 (teclado HID) solo envió una ráfaga corta al iniciar (`01 80 46 …`) y la 2 no envió nada. Moonlight lee solo la interfaz 0, y con eso alcanza.
+  - Comportamiento del permiso USB:
+    - El aviso de Google TV no ofrece "usar de forma predeterminada", así que hay que aceptarlo en cada reconexión o reinicio.
+    - Si el receptor rebota, puede quedar aceptado el dispositivo viejo; se arregla reanudando la transmisión.
+    - El usuario decidió no agregar un parche `device_filter`.
+  - Mando fantasma en Sunshine:
+    - Al pasar del Moonlight oficial al mod, Sunshine dejó el mando del cliente anterior en el slot 0, sin responder.
+    - Se liberó con "Cerrar sesión" en la app Steam desde Moonlight. Después, el servidor quedó libre (`currentgame=0`) y no quedó ningún mando virtual.
+  - Release firmada con una clave propia (`CN=moonlight-mod`, SHA-256 `a4c55769…059b0db8`), instalada como `com.limelight.unofficial`. Build debug desinstalada.
+  - VirtualHere: se desactivó el arranque automático, con el acceso directo movido a `%USERPROFILE%\VirtualHere\startup-backup\`. No se desinstaló nada.
+  - Pendiente: recuperación tras el reposo del mando, latencia frente a VirtualHere, dos receptores a la vez, respaldo de la clave y la etiqueta "Moonlight Mod" (opcional).

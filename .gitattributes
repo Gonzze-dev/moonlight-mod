@@ -1,0 +1,2 @@
+# Los parches deben quedar en LF para que git apply funcione en cualquier clon
+*.patch text eol=lf

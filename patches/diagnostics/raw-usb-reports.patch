@@ -1,0 +1,112 @@
+diff --git a/app/src/main/java/com/limelight/binding/input/driver/AbstractXboxController.java b/app/src/main/java/com/limelight/binding/input/driver/AbstractXboxController.java
+index 4525b4fb..217690fb 100644
+--- a/app/src/main/java/com/limelight/binding/input/driver/AbstractXboxController.java
++++ b/app/src/main/java/com/limelight/binding/input/driver/AbstractXboxController.java
+@@ -21,6 +21,75 @@ public abstract class AbstractXboxController extends AbstractController {
+     private Thread inputThread;
+     private boolean stopped;
+ 
++    // MLMOD-DIAG: temporary diagnostics to find where L3/R3/Guide are reported
++    private byte[] mlmodLastRaw;
++
++    private static String mlmodHex(byte[] b, int len) {
++        StringBuilder sb = new StringBuilder(len * 3);
++        for (int i = 0; i < len; i++) {
++            sb.append(String.format("%02x ", b[i] & 0xff));
++        }
++        return sb.toString().trim();
++    }
++
++    private void mlmodDumpDescriptors() {
++        LimeLog.info(String.format("MLMOD-RAW device %04x:%04x interfaces=%d",
++                device.getVendorId(), device.getProductId(), device.getInterfaceCount()));
++        for (int i = 0; i < device.getInterfaceCount(); i++) {
++            UsbInterface itf = device.getInterface(i);
++            LimeLog.info(String.format("MLMOD-RAW if%d id=%d alt=%d class=%02x/%02x/%02x endpoints=%d",
++                    i, itf.getId(), itf.getAlternateSetting(), itf.getInterfaceClass(),
++                    itf.getInterfaceSubclass(), itf.getInterfaceProtocol(), itf.getEndpointCount()));
++            for (int e = 0; e < itf.getEndpointCount(); e++) {
++                UsbEndpoint ep = itf.getEndpoint(e);
++                LimeLog.info(String.format("MLMOD-RAW   ep addr=%02x type=%d dir=%s maxPacket=%d interval=%d",
++                        ep.getAddress(), ep.getType(),
++                        ep.getDirection() == UsbConstants.USB_DIR_IN ? "IN" : "OUT",
++                        ep.getMaxPacketSize(), ep.getInterval()));
++            }
++        }
++    }
++
++    private void mlmodStartAuxReaders() {
++        for (int i = 1; i < device.getInterfaceCount(); i++) {
++            final int ifIndex = i;
++            UsbInterface itf = device.getInterface(i);
++            for (int e = 0; e < itf.getEndpointCount(); e++) {
++                final UsbEndpoint ep = itf.getEndpoint(e);
++                if (ep.getDirection() != UsbConstants.USB_DIR_IN) {
++                    continue;
++                }
++                Thread t = new Thread() {
++                    public void run() {
++                        byte[] buf = new byte[Math.max(64, ep.getMaxPacketSize())];
++                        byte[] last = null;
++                        while (!stopped && !isInterrupted()) {
++                            long start = SystemClock.uptimeMillis();
++                            int res = connection.bulkTransfer(ep, buf, buf.length, 1000);
++                            if (res > 0) {
++                                byte[] raw = java.util.Arrays.copyOf(buf, res);
++                                if (!java.util.Arrays.equals(raw, last)) {
++                                    last = raw;
++                                    LimeLog.info(String.format("MLMOD-RAW if%d ep%02x len=%d: %s",
++                                            ifIndex, ep.getAddress(), res, mlmodHex(raw, res)));
++                                }
++                            } else if (SystemClock.uptimeMillis() - start < 100) {
++                                // Fast failure: back off instead of spinning
++                                try {
++                                    Thread.sleep(200);
++                                } catch (InterruptedException ex) {
++                                    return;
++                                }
++                            }
++                        }
++                    }
++                };
++                t.setDaemon(true);
++                t.start();
++            }
++        }
++    }
++
+     protected UsbEndpoint inEndpt, outEndpt;
+ 
+     public AbstractXboxController(UsbDevice device, UsbDeviceConnection connection, int deviceId, UsbDriverListener listener) {
+@@ -87,6 +156,13 @@ public abstract class AbstractXboxController extends AbstractController {
+                         break;
+                     }
+ 
++                    // MLMOD-DIAG: log raw interface 0 reports whenever they change
++                    byte[] raw = java.util.Arrays.copyOf(buffer, res);
++                    if (!java.util.Arrays.equals(raw, mlmodLastRaw)) {
++                        mlmodLastRaw = raw;
++                        LimeLog.info("MLMOD-RAW if0 len=" + res + ": " + mlmodHex(raw, res));
++                    }
++
+                     if (handleRead(ByteBuffer.wrap(buffer, 0, res).order(ByteOrder.LITTLE_ENDIAN))) {
+                         // Report input if handleRead() returns true
+                         reportInput();
+@@ -107,6 +183,8 @@ public abstract class AbstractXboxController extends AbstractController {
+             }
+         }
+ 
++        mlmodDumpDescriptors();
++
+         // Find the endpoints
+         UsbInterface iface = device.getInterface(0);
+         for (int i = 0; i < iface.getEndpointCount(); i++) {
+@@ -142,6 +220,8 @@ public abstract class AbstractXboxController extends AbstractController {
+         inputThread = createInputThread();
+         inputThread.start();
+ 
++        mlmodStartAuxReaders();
++
+         return true;
+     }
+ 

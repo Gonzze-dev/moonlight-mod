@@ -1,0 +1,12 @@
+diff --git a/app/src/main/java/com/limelight/binding/input/driver/Xbox360Controller.java b/app/src/main/java/com/limelight/binding/input/driver/Xbox360Controller.java
+index cc4b744e..7ba5731a 100644
+--- a/app/src/main/java/com/limelight/binding/input/driver/Xbox360Controller.java
++++ b/app/src/main/java/com/limelight/binding/input/driver/Xbox360Controller.java
+@@ -40,6 +40,7 @@ public class Xbox360Controller extends AbstractXboxController {
+             0x24c6, // PowerA
+             0x2f24, // GameSir
+             0x2dc8, // 8BitDo
++            0x413d, // Generic 2.4 GHz receiver (e.g. "Blitz won 2", 413d:2104)
+     };
+ 
+     public static boolean canClaimDevice(UsbDevice device) {
