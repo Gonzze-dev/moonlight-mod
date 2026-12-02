@@ -1,0 +1,22 @@
+# Datos locales de este equipo (IPs, puertos, rutas)
+LOCAL.md
+
+# Firma
+*.jks
+*.keystore
+keystore.properties
+
+# Salidas y cachés de compilación
+out/
+*.apk
+*.aab
+.gradle/
+build/
+local.properties
+
+# Editor / SO
+.idea/
+.vscode/
+*.iml
+Thumbs.db
+.DS_Store
