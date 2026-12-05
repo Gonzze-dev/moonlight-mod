@@ -1,0 +1,13 @@
+diff --git a/app/build.gradle b/app/build.gradle
+index c9cc3e47..ee9d1790 100644
+--- a/app/build.gradle
++++ b/app/build.gradle
+@@ -119,7 +119,7 @@ android {
+             //
+             // TL;DR: Leave the following line alone!
+             applicationIdSuffix ".unofficial"
+-            resValue "string", "app_label", "Moonlight"
++            resValue "string", "app_label", "Moonlight Mod"
+             resValue "string", "app_label_root", "Moonlight (Root)"
+ 
+             minifyEnabled true
