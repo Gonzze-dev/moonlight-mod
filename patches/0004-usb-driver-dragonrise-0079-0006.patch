@@ -1,0 +1,313 @@
+diff --git a/app/src/main/java/com/limelight/binding/input/driver/DragonRiseController.java b/app/src/main/java/com/limelight/binding/input/driver/DragonRiseController.java
+new file mode 100644
+index 00000000..e0fee565
+--- /dev/null
++++ b/app/src/main/java/com/limelight/binding/input/driver/DragonRiseController.java
+@@ -0,0 +1,282 @@
++package com.limelight.binding.input.driver;
++
++import android.hardware.usb.UsbConstants;
++import android.hardware.usb.UsbDevice;
++import android.hardware.usb.UsbDeviceConnection;
++import android.hardware.usb.UsbEndpoint;
++import android.hardware.usb.UsbInterface;
++import android.os.SystemClock;
++
++import com.limelight.LimeLog;
++import com.limelight.nvstream.input.ControllerPacket;
++import com.limelight.nvstream.jni.MoonBridge;
++
++import java.util.Arrays;
++
++/**
++ * Generic DragonRise "USB Joystick" (0079:0006), the chip in many PS2-style wired pads.
++ *
++ * Through Android's input stack this pad is a plain HID joystick whose buttons become
++ * BUTTON_1..BUTTON_12. On Google TV, BUTTON_3 and BUTTON_4 are also the remote's YouTube and
++ * Netflix global keys, which the system handles before any app sees them, and a key-filtering
++ * accessibility service can strip the device from the other keys. Reading the HID reports over
++ * USB, as the Xbox drivers do, avoids both.
++ *
++ * Input report (8 bytes, from the pad's HID report descriptor): X, Y, a constant byte, Z, Rz,
++ * hat (low nibble) and buttons 1-4 (high nibble), buttons 5-12, a vendor byte. X/Y is the left
++ * stick and Z/Rz the right one, 0-255 with 128 at the center and down/right positive. The
++ * endpoint sends a report every poll, changed or not. The numbers printed on these pads match the HID button order:
++ * 1-4 are the face buttons (top, right, bottom, left), 5/6 the upper shoulders, 7/8 the lower
++ * shoulders, 9/10 Select/Start and 11/12 the stick clicks (checked on a Nipponngame pad).
++ */
++public class DragonRiseController extends AbstractController {
++    private static final int VENDOR_ID = 0x0079;
++    private static final int PRODUCT_ID = 0x0006;
++
++    private static final int REPORT_MIN_LENGTH = 7;
++
++    // Diagnostics: log the HID report descriptor and the raw reports (for checking another pad's layout)
++    private static final boolean LOG_REPORTS = false;
++    private static final int MAX_LOGGED_REPORTS = 2000;
++
++    private final UsbDevice device;
++    private final UsbDeviceConnection connection;
++
++    private UsbEndpoint inEndpt;
++    private Thread inputThread;
++    private volatile boolean stopped;
++
++    private byte[] lastLoggedReport;
++    private int loggedReports;
++
++    public static boolean canClaimDevice(UsbDevice device) {
++        return device.getVendorId() == VENDOR_ID &&
++                device.getProductId() == PRODUCT_ID &&
++                device.getInterfaceCount() >= 1 &&
++                device.getInterface(0).getInterfaceClass() == UsbConstants.USB_CLASS_HID;
++    }
++
++    public DragonRiseController(UsbDevice device, UsbDeviceConnection connection, int deviceId, UsbDriverListener listener) {
++        super(deviceId, listener, device.getVendorId(), device.getProductId());
++        this.device = device;
++        this.connection = connection;
++        this.type = MoonBridge.LI_CTYPE_XBOX;
++        this.capabilities = 0; // Digital triggers, no rumble
++        this.supportedButtonFlags =
++                ControllerPacket.A_FLAG | ControllerPacket.B_FLAG | ControllerPacket.X_FLAG | ControllerPacket.Y_FLAG |
++                        ControllerPacket.UP_FLAG | ControllerPacket.DOWN_FLAG | ControllerPacket.LEFT_FLAG | ControllerPacket.RIGHT_FLAG |
++                        ControllerPacket.LB_FLAG | ControllerPacket.RB_FLAG |
++                        ControllerPacket.LS_CLK_FLAG | ControllerPacket.RS_CLK_FLAG |
++                        ControllerPacket.BACK_FLAG | ControllerPacket.PLAY_FLAG | ControllerPacket.SPECIAL_BUTTON_FLAG;
++    }
++
++    private static float stick(int value) {
++        // 0..255 with 128 at the center
++        float f = (value - 128) / 127.0f;
++        return Math.max(-1.0f, Math.min(1.0f, f));
++    }
++
++    private boolean handleReport(byte[] r, int len) {
++        if (len < REPORT_MIN_LENGTH) {
++            LimeLog.warning("DragonRise: report too short: " + len);
++            return false;
++        }
++
++        leftStickX = stick(r[0] & 0xFF);
++        leftStickY = stick(r[1] & 0xFF);
++
++        // r[2] is a constant byte
++        rightStickX = stick(r[3] & 0xFF);
++        rightStickY = stick(r[4] & 0xFF);
++
++        // Hat: 0 = up, then clockwise; 8-15 = released
++        int hat = r[5] & 0x0F;
++        setButtonFlag(ControllerPacket.UP_FLAG, (hat == 7 || hat == 0 || hat == 1) ? 1 : 0);
++        setButtonFlag(ControllerPacket.RIGHT_FLAG, (hat >= 1 && hat <= 3) ? 1 : 0);
++        setButtonFlag(ControllerPacket.DOWN_FLAG, (hat >= 3 && hat <= 5) ? 1 : 0);
++        setButtonFlag(ControllerPacket.LEFT_FLAG, (hat >= 5 && hat <= 7) ? 1 : 0);
++
++        // Buttons 1-4: face buttons by position
++        int b = r[5] & 0xFF;
++        setButtonFlag(ControllerPacket.Y_FLAG, b & 0x10); // 1 (top)
++        setButtonFlag(ControllerPacket.B_FLAG, b & 0x20); // 2 (right)
++        setButtonFlag(ControllerPacket.A_FLAG, b & 0x40); // 3 (bottom)
++        setButtonFlag(ControllerPacket.X_FLAG, b & 0x80); // 4 (left)
++
++        // Buttons 5-12
++        b = r[6] & 0xFF;
++        setButtonFlag(ControllerPacket.LB_FLAG, b & 0x01); // 5 (upper left)
++        setButtonFlag(ControllerPacket.RB_FLAG, b & 0x02); // 6 (upper right)
++        leftTrigger = (b & 0x04) != 0 ? 1.0f : 0.0f;       // 7 (lower left)
++        rightTrigger = (b & 0x08) != 0 ? 1.0f : 0.0f;      // 8 (lower right)
++        boolean back = (b & 0x10) != 0;  // 9
++        boolean start = (b & 0x20) != 0; // 10
++        setButtonFlag(ControllerPacket.LS_CLK_FLAG, b & 0x40); // 11
++        setButtonFlag(ControllerPacket.RS_CLK_FLAG, b & 0x80); // 12
++
++        // No Guide button: 9 + 10 together act as Guide
++        boolean guide = back && start;
++        setButtonFlag(ControllerPacket.SPECIAL_BUTTON_FLAG, guide ? 1 : 0);
++        setButtonFlag(ControllerPacket.BACK_FLAG, (back && !guide) ? 1 : 0);
++        setButtonFlag(ControllerPacket.PLAY_FLAG, (start && !guide) ? 1 : 0);
++
++        return true;
++    }
++
++    private Thread createInputThread() {
++        return new Thread() {
++            public void run() {
++                try {
++                    // Give the old InputDevice time to go away before we take its controller number,
++                    // as AbstractXboxController does.
++                    Thread.sleep(1000);
++                } catch (InterruptedException e) {
++                    return;
++                }
++
++                // Report that we're added _before_ reporting input
++                notifyDeviceAdded();
++
++                // One report per transfer: a longer buffer makes the transfer wait for several
++                // full-size packets (8 reports in 64 bytes) and only the first would be used.
++                byte[] buffer = new byte[inEndpt.getMaxPacketSize()];
++                while (!isInterrupted() && !stopped) {
++                    int res;
++
++                    // A transfer that fails well before the timeout means the device is gone;
++                    // one that times out just means nothing came.
++                    do {
++                        long lastMillis = SystemClock.uptimeMillis();
++                        res = connection.bulkTransfer(inEndpt, buffer, buffer.length, 3000);
++
++                        if (res == 0) {
++                            res = -1;
++                        }
++
++                        if (res == -1 && stopped) {
++                            // stop() closed the connection under this transfer
++                            break;
++                        }
++
++                        if (res == -1 && SystemClock.uptimeMillis() - lastMillis < 1000) {
++                            LimeLog.warning("DragonRise: device I/O error");
++                            DragonRiseController.this.stop();
++                            break;
++                        }
++                    } while (res == -1 && !isInterrupted() && !stopped);
++
++                    if (res == -1 || stopped) {
++                        break;
++                    }
++
++                    logReport(buffer, res);
++
++                    if (handleReport(buffer, res)) {
++                        reportInput();
++                    }
++                }
++            }
++        };
++    }
++
++    @Override
++    public boolean start() {
++        // Take the pad from the kernel's HID driver, so Android stops sending its buttons as keys
++        for (int i = 0; i < device.getInterfaceCount(); i++) {
++            if (!connection.claimInterface(device.getInterface(i), true)) {
++                LimeLog.warning("DragonRise: failed to claim interface " + i);
++                return false;
++            }
++        }
++
++        UsbInterface iface = device.getInterface(0);
++        for (int i = 0; i < iface.getEndpointCount(); i++) {
++            UsbEndpoint endpt = iface.getEndpoint(i);
++            if (endpt.getDirection() == UsbConstants.USB_DIR_IN && inEndpt == null) {
++                inEndpt = endpt;
++            }
++        }
++
++        if (inEndpt == null || inEndpt.getMaxPacketSize() < REPORT_MIN_LENGTH) {
++            LimeLog.warning("DragonRise: missing or unexpected IN endpoint");
++            return false;
++        }
++
++        if (LOG_REPORTS) {
++            logDescriptor(iface);
++        }
++
++        inputThread = createInputThread();
++        inputThread.start();
++
++        return true;
++    }
++
++    @Override
++    public void stop() {
++        if (stopped) {
++            return;
++        }
++
++        stopped = true;
++
++        if (inputThread != null) {
++            inputThread.interrupt();
++            inputThread = null;
++        }
++
++        // Give the pad back to the kernel's HID driver, so it keeps working in Android's menus
++        // after the stream. This fails harmlessly if the pad was unplugged.
++        for (int i = 0; i < device.getInterfaceCount(); i++) {
++            connection.releaseInterface(device.getInterface(i));
++        }
++        connection.close();
++
++        notifyDeviceRemoved();
++    }
++
++    @Override
++    public void rumble(short lowFreqMotor, short highFreqMotor) {
++        // Not supported
++    }
++
++    @Override
++    public void rumbleTriggers(short leftTrigger, short rightTrigger) {
++        // Not supported
++    }
++
++    private static String hex(byte[] b, int len) {
++        StringBuilder sb = new StringBuilder(len * 3);
++        for (int i = 0; i < len; i++) {
++            sb.append(String.format("%02x ", b[i] & 0xFF));
++        }
++        return sb.toString().trim();
++    }
++
++    private void logDescriptor(UsbInterface iface) {
++        LimeLog.info(String.format("MLMOD-DR device %04x:%04x interfaces=%d endpoints=%d in=%02x maxPacket=%d",
++                device.getVendorId(), device.getProductId(), device.getInterfaceCount(),
++                iface.getEndpointCount(), inEndpt.getAddress(), inEndpt.getMaxPacketSize()));
++
++        // GET_DESCRIPTOR (standard, to the interface) for the HID report descriptor (type 0x22)
++        byte[] desc = new byte[512];
++        int len = connection.controlTransfer(UsbConstants.USB_DIR_IN | 0x01, 0x06, 0x2200,
++                iface.getId(), desc, desc.length, 1000);
++        LimeLog.info("MLMOD-DR report descriptor len=" + len + ": " + (len > 0 ? hex(desc, len) : ""));
++    }
++
++    private void logReport(byte[] buffer, int len) {
++        if (!LOG_REPORTS || loggedReports >= MAX_LOGGED_REPORTS) {
++            return;
++        }
++
++        byte[] report = Arrays.copyOf(buffer, len);
++        if (Arrays.equals(report, lastLoggedReport)) {
++            return;
++        }
++
++        lastLoggedReport = report;
++        loggedReports++;
++        LimeLog.info("MLMOD-DR report len=" + len + ": " + hex(report, len));
++    }
++}
+diff --git a/app/src/main/java/com/limelight/binding/input/driver/UsbDriverService.java b/app/src/main/java/com/limelight/binding/input/driver/UsbDriverService.java
+index f81221a5..4b9b1dff 100644
+--- a/app/src/main/java/com/limelight/binding/input/driver/UsbDriverService.java
++++ b/app/src/main/java/com/limelight/binding/input/driver/UsbDriverService.java
+@@ -194,6 +194,9 @@ public class UsbDriverService extends Service implements UsbDriverListener {
+             else if (Xbox360WirelessDongle.canClaimDevice(device)) {
+                 controller = new Xbox360WirelessDongle(device, connection, nextDeviceId++, this);
+             }
++            else if (DragonRiseController.canClaimDevice(device)) {
++                controller = new DragonRiseController(device, connection, nextDeviceId++, this);
++            }
+             else {
+                 // Unreachable
+                 return;
+@@ -278,7 +281,9 @@ public class UsbDriverService extends Service implements UsbDriverListener {
+         return ((!kernelSupportsXboxOne() || !isRecognizedInputDevice(device) || claimAllAvailable) && XboxOneController.canClaimDevice(device)) ||
+                 ((!isRecognizedInputDevice(device) || claimAllAvailable) && Xbox360Controller.canClaimDevice(device)) ||
+                 // We must not call isRecognizedInputDevice() because wireless controllers don't share the same product ID as the dongle
+-                ((!kernelSupportsXbox360W() || claimAllAvailable) && Xbox360WirelessDongle.canClaimDevice(device));
++                ((!kernelSupportsXbox360W() || claimAllAvailable) && Xbox360WirelessDongle.canClaimDevice(device)) ||
++                // Always: Android does see this pad, but on Google TV two of its buttons are global keys
++                DragonRiseController.canClaimDevice(device);
+     }
+ 
+     @SuppressLint("UnspecifiedRegisterReceiverFlag")

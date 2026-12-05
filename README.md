@@ -2,7 +2,7 @@
 
 Versión modificada de [Moonlight para Android](https://github.com/moonlight-stream/moonlight-android). Sirve para que Moonlight reconozca, en un **Chromecast con Google TV**, el receptor USB de 2.4 GHz del mando **"Blitz won 2"** (ID USB `413d:2104`). Así se puede jugar por streaming desde el PC (Sunshine) con ese mando, sin depender de VirtualHere.
 
-> Estado: **planificación**. Todavía no hay código. El plan de trabajo completo está en [PLAN.md](PLAN.md).
+> Estado: **funciona**. La release ("Moonlight Mod", `com.limelight.unofficial`) está instalada en el Chromecast y reemplaza a VirtualHere. También soporta un mando USB con cable genérico estilo PS2 (`0079:0006`). Detalles, pruebas y pendientes en [PLAN.md](PLAN.md).
 
 ---
 
@@ -50,8 +50,16 @@ Mando ──2.4 GHz──▶ Receptor 413d:2104 ─▶ Hub USB-C ─▶ Chromeca
 
 ## Qué se modifica
 
-- Una línea en `app/src/main/java/com/limelight/binding/input/driver/Xbox360Controller.java`: añadir `0x413d` a `SUPPORTED_VENDORS`.
-- Nada más es obligatorio. La app se compila con el `applicationId` de las versiones no oficiales (`com.limelight.debug` o `com.limelight.unofficial`), así que **convive con el Moonlight oficial** y no usa su identificador.
+Los cambios son parches sobre upstream (`patches/`), que `scripts/build.ps1` aplica al compilar:
+
+| Parche | Qué hace |
+|---|---|
+| `0001` | Añade `0x413d` a `SUPPORTED_VENDORS` en `Xbox360Controller.java`: el receptor del Blitz. Es el único imprescindible para ese mando. |
+| `0002` | Nombre visible de la release: "Moonlight Mod". |
+| `0003` | Traduce los botones del mando con cable `0079:0006` cuando llega por la entrada normal de Android (respaldo). |
+| `0004` | Driver USB propio para ese mando, para que Android (sus teclas globales de YouTube/Netflix) no se quede con dos de sus botones. |
+
+La app se compila con el `applicationId` de las versiones no oficiales (`com.limelight.debug` o `com.limelight.unofficial`), así que **convive con el Moonlight oficial** y no usa su identificador.
 
 Detalles, pasos, verificación y riesgos: **[PLAN.md](PLAN.md)**.
 

@@ -80,6 +80,9 @@ moonlight-mod/
 ├── upstream/               submódulo: moonlight-android @ v12.2
 ├── patches/
 │   ├── 0001-xbox360-add-vendor-413d.patch
+│   ├── 0002-release-label-moonlight-mod.patch   nombre visible de la release: "Moonlight Mod"
+│   ├── 0003-dragonrise-0079-0006-button-mapping.patch   botones del mando con cable 0079:0006 (vía Android; respaldo)
+│   ├── 0004-usb-driver-dragonrise-0079-0006.patch       driver USB propio para ese mando (vía principal)
 │   └── diagnostics/        parches temporales; build.ps1 no los aplica salvo con -ExtraPatches
 │       └── raw-usb-reports.patch   vuelca a logcat los descriptores y los informes USB en crudo
 ├── scripts/
@@ -115,7 +118,24 @@ moonlight-mod/
        };
   ```
   Genéralo con `git -C upstream diff` después de editar el archivo, para que el contexto sea exacto.
-- [ ] Opcional: cambiar la etiqueta visible de la app a "Moonlight Mod" mediante `resValue` en un segundo parche, para distinguirla del oficial en la TV. **Sin hacer.** Conviene: la release y el oficial se llaman los dos "Moonlight" y ya se confundieron una vez.
+- [x] Opcional: cambiar la etiqueta visible de la app a "Moonlight Mod" mediante `resValue` en un segundo parche, para distinguirla del oficial en la TV.
+  - **Hecho:** `patches/0002-release-label-moonlight-mod.patch` cambia solo el `app_label` de la release. La debug sigue llamándose "Moonlight (Debug)".
+  - En el launcher de la TV, el nombre "Moonlight Mod" aparece debajo del banner al seleccionarlo.
+  - El banner (`drawable-xhdpi/atv_banner.png`) es una imagen con el texto "Moonlight Game Streaming" y no cambia, así que los dos banners siguen viéndose iguales.
+- [x] `patches/0003-dragonrise-0079-0006-button-mapping.patch`: mando con cable genérico estilo PS2 (marca Nippongame), que se presenta como "Microntek USB Joystick" `0079:0006` (chip DragonRise).
+  - **Problema:** Android no tiene mapa propio para ese ID y usa `Generic.kl`, que deja los 12 botones como `BUTTON_1`…`BUTTON_12`. `Generic.kcm` convierte todos en `DPAD_CENTER`, así que en Google TV cualquier botón es "OK". En Moonlight, `BUTTON_1` se toma como el touchpad de PlayStation y del 2 al 12 caen en el mismo `DPAD_CENTER`, o sea, A.
+  - **Cambio:** en `ControllerHandler.handleRemapping()` se traducen los códigos evdev `0x120`–`0x12b` por posición: 1 (arriba) = Y, 2 (derecha) = B, 3 (abajo) = A, 4 (izquierda) = X, 5 = LB, 6 = RB, 7 = LT, 8 = RT, 9 = Back, 10 = Start, 11 = L3, 12 = R3. Además se marca `hasSelect = true` y `hasMode = false`, así **9 + 10 juntos = Guide**.
+  - Los números impresos en el mando coinciden con el orden HID. En este mando 5/6 son los gatillos **de arriba** y 7/8 los **de abajo** (al revés de la convención habitual de estos mandos; verificado el 2026-12-05).
+  - **No alcanza solo:** en este Chromecast `BUTTON_3` y `BUTTON_4` son las **teclas globales** de YouTube y Netflix del control (`GlobalKeyListener`/`GlobalKeyReceiver`), y Android las atiende antes que cualquier app. Además, el servicio de accesibilidad del launcher (`com.gathin.tvhome/.HomeKeyService`, proyecto `cleanyourtv`) filtra teclas: las que deja pasar se reinyectan y Moonlight ya no las asocia al mando (sus `app_keys` 190/191 también abren YouTube/Netflix). Por eso existe el parche `0004`; este queda como respaldo si no se acepta el permiso USB.
+- [x] `patches/0004-usb-driver-dragonrise-0079-0006.patch`: driver USB propio (`DragonRiseController`), registrado en `UsbDriverService` y tomado **siempre**, sin depender de "Override native Xbox gamepad support".
+  - Durante la transmisión Moonlight toma el mando por USB (como al Blitz): Android deja de verlo, así que ni las teclas globales ni el filtro del launcher intervienen. Fuera de Moonlight, el control sigue abriendo YouTube/Netflix.
+  - Formato, según el descriptor HID del propio mando (leído con el driver): reporte de 8 bytes = X, Y, byte fijo `00`, Z, Rz (stick derecho), hat (nibble bajo) + botones 1–4 (nibble alto), botones 5–12, byte del fabricante. Ejes 0–255 con 128 al centro. El endpoint (`0x81`, 8 bytes) manda un reporte en cada sondeo.
+  - Se lee **de a un reporte** (búfer del tamaño del paquete): con 64 bytes la transferencia esperaba 8 reportes.
+  - 9 + 10 juntos = Guide (Moonlight no hace ese atajo para los mandos USB, lo hace el driver). Gatillos digitales, sin vibración.
+  - Al terminar la transmisión el driver libera la interfaz y Android vuelve a ver el mando (verificado). **Si Moonlight se cierra de golpe** (reinstalación, forzar detención) no llega a liberarla: el mando no aparece en Android hasta desenchufarlo y enchufarlo; la próxima transmisión lo toma igual.
+  - Como el Blitz, pide el permiso USB al empezar cada transmisión.
+  - `LOG_REPORTS` (apagado) vuelca el descriptor y los reportes crudos con la etiqueta `MLMOD-DR`, por si otro mando con el mismo ID tiene otro formato.
+  - El stick izquierdo de este mando reposa descentrado en X (crudo 104 en vez de 128, ≈ −18 %). Es del hardware; la zona muerta habitual de XInput en los juegos (≈ 24 %) lo cubre.
 
 ---
 
@@ -181,6 +201,17 @@ En el PC, durante una transmisión:
     - **Reconexión:** si el receptor se desconecta y vuelve a conectarse durante la transmisión, el mando no vuelve solo. Hay que salir de la transmisión, reanudarla y aceptar otra vez el aviso de permiso. Si se acepta un aviso viejo, el log muestra `IllegalArgumentException` con una ruta `/dev/bus/usb/...` que ya no existe.
   - [ ] Latencia comparada con VirtualHere (subjetiva).
 - [ ] **Dos receptores a la vez**, si hay un segundo mando igual: ambos deben aparecer como mandos distintos en el PC (Jugador 1 y 2).
+  - **Segundo mando comprado (2026-12-02):** un Blitz won 2 en la versión **sin TMR**. TMR es el tipo de sensor de los sticks, así que no debería cambiar el protocolo USB del receptor.
+  - [ ] **Comprobar el receptor nuevo**, antes de la prueba doble:
+    - Enchufarlo solo al hub del Chromecast y buscarlo con `adb -s <dispositivo> shell dumpsys input`.
+    - Si el fabricante es `0x413d`, el mod lo toma tal como está, aunque el modelo no sea `2104`: `canClaimDevice()` no mira el PID.
+    - Si el fabricante es otro, hay que agregar ese ID a `SUPPORTED_VENDORS`, igual que en el parche `0001`, y verificar que la interfaz 0 sea `FF/5D/01`.
+    - Si se presenta como mando HID genérico, Android lo reconoce solo y no necesita el mod.
+  - [ ] Probarlo solo en una transmisión, con `scripts/xinput-monitor.ps1` en el PC.
+  - [ ] **Prueba doble:**
+    - Los dos receptores en el hub a la vez; hacen falta dos puertos libres.
+    - Al empezar la transmisión aparece un aviso de permiso USB por cada receptor; hay que aceptar los dos.
+    - En el PC tienen que aparecer dos "Xbox 360 Controller for Windows" en slots XInput distintos (Jugador 1 y 2). Cada mando tiene que mover solo su slot.
 
 ---
 
@@ -252,7 +283,7 @@ En el PC, durante una transmisión:
 ## 12. Mantenimiento y siguiente paso opcional
 
 - [ ] Actualizar upstream: `git -C upstream fetch --tags && git -C upstream checkout vX.Y`, volver a compilar (sección 5 o 9) y reinstalar con `install -r`. Si la firma es la misma, se conservan los datos.
-- [ ] **PR upstream (opcional; decide el usuario):** proponer añadir `0x413d` a `SUPPORTED_VENDORS` en `moonlight-stream/moonlight-android`. Datos para el PR:
+- [ ] **PR upstream (opcional; decide el usuario):** proponer añadir `0x413d` a `SUPPORTED_VENDORS` en `moonlight-stream/moonlight-android`. **Decisión del 2026-12-02: todavía no.** Datos para el PR:
   - ID `413d:2104` y cadena de producto "Xbox 360 Controller".
   - Interfaz 0 con `0xFF/0x5D/0x01`.
   - Probado en un Chromecast con Google TV y Android 14.
@@ -290,4 +321,9 @@ En el PC, durante una transmisión:
     - Se liberó con "Cerrar sesión" en la app Steam desde Moonlight. Después, el servidor quedó libre (`currentgame=0`) y no quedó ningún mando virtual.
   - Release firmada con una clave propia (`CN=moonlight-mod`, SHA-256 `a4c55769…059b0db8`), instalada como `com.limelight.unofficial`. Build debug desinstalada.
   - VirtualHere: se desactivó el arranque automático, con el acceso directo movido a `%USERPROFILE%\VirtualHere\startup-backup\`. No se desinstaló nada.
-  - Pendiente: recuperación tras el reposo del mando, latencia frente a VirtualHere, dos receptores a la vez, respaldo de la clave y la etiqueta "Moonlight Mod" (opcional).
+  - Pendiente: recuperación tras el reposo del mando, latencia frente a VirtualHere, dos receptores a la vez y respaldo de la clave.
+- 2026-12-02. La release se renombró a "Moonlight Mod" con el parche `0002`. Se instaló encima de la anterior con `install -r`, que conserva la vinculación y los ajustes. El PR upstream queda para más adelante.
+- 2026-12-05. Mando con cable genérico (Nippongame, `0079:0006`) conectado al hub: en Google TV todos los botones hacían "OK". Diagnóstico por ADB (`dumpsys input`, `getevent -lp`, `Generic.kl`/`Generic.kcm`) y captura de los 12 botones con `getevent -lt`. Se agregó el parche `0003`.
+  - En la transmisión, los botones no llegaban al PC y el 3/4 abrían YouTube: lo hacía el `HomeKeyService` del launcher (`app_keys` 190/191 y reinyección de teclas). Con el servicio apagado un rato por ADB (y restaurado después), 1, 2, 9, 10 y la cruceta llegaron bien, pero el 3/4 siguieron abriendo YouTube/Netflix: son teclas globales del sistema.
+  - Se escribió el driver USB (`0004`). Primera versión con dos errores, corregidos con el descriptor real: el stick derecho X leía el byte fijo `00` (quedaba trabado a la izquierda) y cada lectura juntaba 8 reportes. Verificados en el PC con `xinput-monitor.ps1`: Y/B/A/X, Back, Start, L3, R3, Guide (9 + 10), cruceta con diagonales, ambos sticks, y el Blitz como mando 0 y este como mando 1 a la vez. Sin teclas globales durante la transmisión. Los gatillos 5–8 salieron al revés de lo supuesto y se corrigieron en `0003` y `0004`.
+  - Pendiente: confirmar en una transmisión los gatillos tras la corrección.

@@ -1,0 +1,58 @@
+diff --git a/app/src/main/java/com/limelight/binding/input/ControllerHandler.java b/app/src/main/java/com/limelight/binding/input/ControllerHandler.java
+index 0fffe5d0..6cba084d 100644
+--- a/app/src/main/java/com/limelight/binding/input/ControllerHandler.java
++++ b/app/src/main/java/com/limelight/binding/input/ControllerHandler.java
+@@ -1010,6 +1010,13 @@ public class ControllerHandler implements InputManager.InputDeviceListener, UsbD
+             context.hasMode = false;
+         }
+ 
++        // Generic DragonRise pad (0079:0006): its button 9 is remapped to Select in
++        // handleRemapping(), and it has no Guide button, so use Start+Select as Guide.
++        if (dev.getVendorId() == 0x0079 && dev.getProductId() == 0x0006) {
++            context.hasSelect = true;
++            context.hasMode = false;
++        }
++
+         LimeLog.info("Analog stick deadzone: "+context.leftStickDeadzoneRadius+" "+context.rightStickDeadzoneRadius);
+         LimeLog.info("Trigger deadzone: "+context.triggerDeadzone);
+ 
+@@ -1496,6 +1503,39 @@ public class ControllerHandler implements InputManager.InputDeviceListener, UsbD
+             }
+         }
+ 
++        // Generic DragonRise "USB Joystick" (0079:0006), used by many PS2-style wired pads.
++        // Generic.kl maps its 12 buttons to BUTTON_1..BUTTON_12, which aren't gamepad buttons
++        // for us (and fall back to DPAD_CENTER), so map the evdev codes by position instead.
++        // The numbers printed on these pads match the HID button order.
++        if (context.vendorId == 0x0079 && context.productId == 0x0006) {
++            switch (event.getScanCode()) {
++                case 0x120: // 1 (top)
++                    return KeyEvent.KEYCODE_BUTTON_Y;
++                case 0x121: // 2 (right)
++                    return KeyEvent.KEYCODE_BUTTON_B;
++                case 0x122: // 3 (bottom)
++                    return KeyEvent.KEYCODE_BUTTON_A;
++                case 0x123: // 4 (left)
++                    return KeyEvent.KEYCODE_BUTTON_X;
++                case 0x124: // 5 (upper left shoulder)
++                    return KeyEvent.KEYCODE_BUTTON_L1;
++                case 0x125: // 6 (upper right shoulder)
++                    return KeyEvent.KEYCODE_BUTTON_R1;
++                case 0x126: // 7 (lower left shoulder)
++                    return KeyEvent.KEYCODE_BUTTON_L2;
++                case 0x127: // 8 (lower right shoulder)
++                    return KeyEvent.KEYCODE_BUTTON_R2;
++                case 0x128: // 9
++                    return KeyEvent.KEYCODE_BUTTON_SELECT;
++                case 0x129: // 10
++                    return KeyEvent.KEYCODE_BUTTON_START;
++                case 0x12a: // 11 (left stick click)
++                    return KeyEvent.KEYCODE_BUTTON_THUMBL;
++                case 0x12b: // 12 (right stick click)
++                    return KeyEvent.KEYCODE_BUTTON_THUMBR;
++            }
++        }
++
+         if (context.hatXAxis == -1 &&
+                  context.hatYAxis == -1 &&
+                  /* FIXME: There's no good way to know for sure if xpad is bound
